@@ -504,77 +504,84 @@
   }
 
   function hideGmailAds() {
-    const main = document.querySelector('[role="main"]') || document.body;
-    if (!main) return;
+    // Gmail keeps multiple [role="main"] containers in the DOM across SPA navigations
+    // (e.g. cached email view + inbox/Promotions view), so scan every currently visible one.
+    const visibleMains = Array.from(document.querySelectorAll('[role="main"]')).filter(
+      (el) => el.offsetWidth > 0 && el.offsetHeight > 0
+    );
+    const roots = visibleMains.length > 0 ? visibleMains : (document.body ? [document.body] : []);
 
-    // 1. Hide rows or cards containing explicit Gmail ad controls or Google ad click URLs
-    main.querySelectorAll(GMAIL_AD_CONTROL_SELECTOR).forEach((el) => {
-      if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
-      const target = findGmailAdTarget(el);
-      if (target) {
-        hideGmailAdTarget(target);
-      }
-    });
-
-    // 2. Hide non-email rows or sponsored link cards labeled "Ad" or "Sponsored"
-    main.querySelectorAll('span, div[aria-label="Ad"], div[aria-label="Sponsored"]').forEach((el) => {
-      if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
-
-      const aria = el.getAttribute('aria-label') || '';
-      let isAd = isAdLabelText(aria);
-
-      if (!isAd && el.children.length === 0) {
-        const text = (el.textContent || '').trim();
-        if (text === 'Ad' || text === 'Sponsored') {
-          isAd = true;
+    for (const main of roots) {
+      // 1. Hide rows or cards containing explicit Gmail ad controls or Google ad click URLs
+      main.querySelectorAll(GMAIL_AD_CONTROL_SELECTOR).forEach((el) => {
+        if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
+        const target = findGmailAdTarget(el);
+        if (target) {
+          hideGmailAdTarget(target);
         }
-      }
+      });
 
-      if (!isAd) {
-        const beforeContent = window.getComputedStyle(el, '::before').content;
-        if (beforeContent && beforeContent !== 'none' && beforeContent !== 'normal') {
-          const cleaned = beforeContent.replace(/^["']|["']$/g, '').trim();
-          if (cleaned === 'Ad' || cleaned === 'Sponsored') {
+      // 2. Hide non-email rows or sponsored link cards labeled "Ad" or "Sponsored"
+      main.querySelectorAll('span, div[aria-label="Ad"], div[aria-label="Sponsored"]').forEach((el) => {
+        if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
+
+        const aria = el.getAttribute('aria-label') || '';
+        let isAd = isAdLabelText(aria);
+
+        if (!isAd && el.children.length === 0) {
+          const text = (el.textContent || '').trim();
+          if (text === 'Ad' || text === 'Sponsored') {
             isAd = true;
           }
         }
-      }
 
-      if (!isAd) return;
+        if (!isAd) {
+          const beforeContent = window.getComputedStyle(el, '::before').content;
+          if (beforeContent && beforeContent !== 'none' && beforeContent !== 'normal') {
+            const cleaned = beforeContent.replace(/^["']|["']$/g, '').trim();
+            if (cleaned === 'Ad' || cleaned === 'Sponsored') {
+              isAd = true;
+            }
+          }
+        }
 
-      const target = findGmailAdTarget(el);
-      if (!target) return;
+        if (!isAd) return;
 
-      const isRow = target.matches('tr, [role="row"]');
-      const hasInteractiveLink = Boolean(target.querySelector('a[href], [role="link"], [role="button"]'));
-      if (isRow || hasInteractiveLink) {
-        hideGmailAdTarget(target);
-      }
-    });
+        const target = findGmailAdTarget(el);
+        if (!target) return;
 
-    // 3. Catch Promotions/Social/Inbox ad rows that sit in a thread list table without a
-    // visible selection checkbox or real thread ID (e.g., even if the ad label is obfuscated/omitted)
-    main.querySelectorAll('table').forEach((table) => {
-      if (table.closest(GMAIL_IGNORED_ANCESTOR)) return;
-      // Only inspect tables that contain at least one real email row with a visible checkbox
-      if (!hasVisibleGmailSelectCheckbox(table)) return;
-
-      table.querySelectorAll('tr').forEach((row) => {
-        if (row.getAttribute('data-antimazon-hidden') === 'true') return;
-        if (!isSafeGmailAdRow(row)) return;
-        if (row.querySelector(GMAIL_THREAD_ID_SELECTOR)) return;
-
-        // Distinguish ad rows (styled like email rows `tr.zA` or having star/more-options icons)
-        // from plain section headers like "Top picks" or "Remaining promotions"
-        const looksLikeListingRow =
-          row.classList.contains('zA') ||
-          Boolean(row.querySelector('[aria-label*="star" i], [aria-label*="More" i], [aria-label*="options" i], [data-tooltip]'));
-
-        if (looksLikeListingRow) {
-          hideGmailAdTarget(row);
+        const isRow = target.matches('tr, [role="row"]');
+        const hasInteractiveLink = Boolean(target.querySelector('a[href], [role="link"], [role="button"]'));
+        if (isRow || hasInteractiveLink) {
+          hideGmailAdTarget(target);
         }
       });
-    });
+
+      // 3. Catch Promotions/Social/Inbox ad rows that sit in a thread list table without a
+      // visible selection checkbox or real thread ID (e.g., even if the ad label is obfuscated/omitted)
+      main.querySelectorAll('table').forEach((table) => {
+        if (table.closest(GMAIL_IGNORED_ANCESTOR)) return;
+        if (table.offsetWidth === 0 || table.offsetHeight === 0) return;
+        // Only inspect tables that contain at least one real email row with a visible checkbox
+        if (!hasVisibleGmailSelectCheckbox(table)) return;
+
+        table.querySelectorAll('tr').forEach((row) => {
+          if (row.getAttribute('data-antimazon-hidden') === 'true') return;
+          if (!isSafeGmailAdRow(row)) return;
+          if (row.querySelector(GMAIL_THREAD_ID_SELECTOR)) return;
+
+          // Distinguish ad rows (styled like email rows `tr.zA` or having star/more-options icons)
+          // from plain section headers like "Top picks" or "Remaining promotions"
+          const looksLikeListingRow =
+            row.classList.contains('zA') ||
+            Boolean(row.querySelector('[aria-label*="star" i], [aria-label*="More" i], [aria-label*="options" i], [data-tooltip]'));
+
+          if (looksLikeListingRow) {
+            hideGmailAdTarget(row);
+          }
+        });
+      });
+    }
   }
 
   // ============================================================================
@@ -602,14 +609,38 @@
     requestAnimationFrame(runCleanup);
   }
 
+  let gmailFollowupTimers = [];
+  function scheduleGmailNavCleanup() {
+    scheduleCleanup();
+    gmailFollowupTimers.forEach((id) => clearTimeout(id));
+    gmailFollowupTimers = [
+      setTimeout(scheduleCleanup, 150),
+      setTimeout(scheduleCleanup, 500),
+      setTimeout(scheduleCleanup, 1000)
+    ];
+  }
+
   function init() {
     runCleanup();
 
     const observer = new MutationObserver(scheduleCleanup);
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true
-    });
+    if (isGmail) {
+      // Gmail toggles visibility of cached views via style/aria attributes on navigation
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'aria-hidden', 'aria-selected']
+      });
+      window.addEventListener('hashchange', scheduleGmailNavCleanup);
+      window.addEventListener('popstate', scheduleGmailNavCleanup);
+      document.addEventListener('click', scheduleGmailNavCleanup, true);
+    } else {
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      });
+    }
   }
 
   if (document.readyState === 'loading') {
