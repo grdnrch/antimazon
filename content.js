@@ -3,6 +3,7 @@
   const isAmazon = hostname.includes('amazon.');
   const isFacebook = hostname.includes('facebook.com');
   const isReddit = hostname.includes('reddit.com');
+  const isGmail = hostname === 'mail.google.com';
 
   const REVIEW_SORT_VALUE = 'review-rank';
 
@@ -353,6 +354,154 @@
   }
 
   // ============================================================================
+  // GMAIL LOGIC
+  // ============================================================================
+
+  const GMAIL_IGNORED_ANCESTOR = [
+    '[data-antimazon-hidden="true"]',
+    '[role="navigation"]',
+    '[role="banner"]',
+    '[role="dialog"]',
+    '[role="menu"]',
+    '[role="listbox"]',
+    '[role="search"]',
+    '[role="tablist"]',
+    '[role="tab"]',
+    '[role="toolbar"]',
+    '[data-message-id]',
+    '[data-legacy-message-id]',
+    '.a3s'
+  ].join(',');
+
+  const GMAIL_REAL_CONTENT_SELECTOR = [
+    '[data-legacy-thread-id]',
+    '[data-thread-id]',
+    '[data-message-id]',
+    '[data-legacy-message-id]',
+    '[role="checkbox"]',
+    '[role="main"]',
+    '[role="navigation"]',
+    '[role="banner"]',
+    '[role="tabpanel"]',
+    '[role="tablist"]',
+    '[role="tab"]',
+    '[role="toolbar"]',
+    '[role="dialog"]',
+    '[role="search"]',
+    'form'
+  ].join(',');
+
+  const GMAIL_AD_CONTROL_SELECTOR = [
+    '[aria-label*="Why this ad" i]',
+    '[aria-label*="About this ad" i]',
+    '[aria-label*="Info about this ad" i]',
+    '[aria-label*="Dismiss this ad" i]',
+    '[aria-label*="Delete this ad" i]',
+    '[aria-label*="Save this ad" i]',
+    '[aria-label*="Like this ad" i]',
+    '[aria-label*="My Ad Center" i]',
+    '[data-tooltip*="Why this ad" i]',
+    '[data-tooltip*="About this ad" i]',
+    '[data-tooltip*="Info about this ad" i]',
+    '[data-tooltip*="Dismiss this ad" i]',
+    '[data-tooltip*="Delete this ad" i]',
+    '[data-tooltip*="My Ad Center" i]',
+    'a[href*="googleadservices.com/pagead/aclk"]',
+    'a[href*="adssettings.google.com"]',
+    'a[href*="myadcenter.google.com"]'
+  ].join(',');
+
+  function isSafeGmailAdContainer(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node === document.body || node === document.documentElement) return false;
+    if (node.matches(GMAIL_REAL_CONTENT_SELECTOR)) return false;
+    if (node.querySelector(GMAIL_REAL_CONTENT_SELECTOR)) return false;
+    if (node.offsetHeight > 400) return false;
+    return true;
+  }
+
+  function findGmailAdTarget(el) {
+    const row = el.closest('tr, [role="row"]');
+    if (row && isSafeGmailAdContainer(row)) {
+      return row;
+    }
+
+    let curr = el.parentElement;
+    let best = null;
+    let depth = 0;
+    const MAX_DEPTH = 10;
+
+    while (curr && curr !== document.body && curr !== document.documentElement && depth < MAX_DEPTH) {
+      if (!isSafeGmailAdContainer(curr)) {
+        break;
+      }
+      best = curr;
+      curr = curr.parentElement;
+      depth++;
+    }
+
+    return best;
+  }
+
+  function hideGmailAdTarget(target) {
+    if (!target || target.getAttribute('data-antimazon-hidden') === 'true') return;
+    target.setAttribute('data-antimazon-hidden', 'true');
+
+    // If every row in a standalone ad table is now hidden, collapse the table/wrapper too
+    const table = target.closest('table');
+    if (table && isSafeGmailAdContainer(table)) {
+      const visibleRow = table.querySelector('tr:not([data-antimazon-hidden="true"])');
+      if (!visibleRow) {
+        table.setAttribute('data-antimazon-hidden', 'true');
+        const adBlock = table.closest('.aKB');
+        if (adBlock && isSafeGmailAdContainer(adBlock)) {
+          adBlock.setAttribute('data-antimazon-hidden', 'true');
+        }
+      }
+    }
+  }
+
+  function hideGmailAds() {
+    const main = document.querySelector('[role="main"]') || document.body;
+    if (!main) return;
+
+    // 1. Hide rows or cards containing explicit Gmail ad controls or Google ad click URLs
+    main.querySelectorAll(GMAIL_AD_CONTROL_SELECTOR).forEach((el) => {
+      if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
+      const target = findGmailAdTarget(el);
+      if (target) {
+        hideGmailAdTarget(target);
+      }
+    });
+
+    // 2. Hide non-email rows or sponsored link cards labeled "Ad" or "Sponsored"
+    main.querySelectorAll('span, div[aria-label="Ad"], div[aria-label="Sponsored"]').forEach((el) => {
+      if (el.closest(GMAIL_IGNORED_ANCESTOR)) return;
+
+      const aria = el.getAttribute('aria-label') || '';
+      let isAd = isAdLabelText(aria);
+
+      if (!isAd && el.children.length === 0) {
+        const text = (el.textContent || '').trim();
+        if (text === 'Ad' || text === 'Sponsored') {
+          isAd = true;
+        }
+      }
+
+      if (!isAd) return;
+
+      const target = findGmailAdTarget(el);
+      if (!target) return;
+
+      const isRow = target.matches('tr, [role="row"]');
+      const hasInteractiveLink = Boolean(target.querySelector('a[href], [role="link"], [role="button"]'));
+      if (isRow || hasInteractiveLink) {
+        hideGmailAdTarget(target);
+      }
+    });
+  }
+
+  // ============================================================================
   // INITIALIZATION & OBSERVER
   // ============================================================================
 
@@ -366,6 +515,8 @@
       hideFacebookMarketplaceAds();
     } else if (isReddit) {
       hideRedditAds();
+    } else if (isGmail) {
+      hideGmailAds();
     }
   }
 
