@@ -367,7 +367,6 @@
     '[role="search"]',
     '[role="tablist"]',
     '[role="tab"]',
-    '[role="toolbar"]',
     '[data-message-id]',
     '[data-legacy-message-id]',
     '.a3s'
@@ -380,7 +379,6 @@
     '[role="tabpanel"]',
     '[role="tablist"]',
     '[role="tab"]',
-    '[role="toolbar"]',
     '[role="dialog"]',
     '[role="search"]',
     '[data-message-id]',
@@ -397,6 +395,7 @@
     '[aria-label*="Info about this ad" i]',
     '[aria-label*="Dismiss this ad" i]',
     '[aria-label*="Delete this ad" i]',
+    '[aria-label*="Remove this ad" i]',
     '[aria-label*="Save this ad" i]',
     '[aria-label*="Like this ad" i]',
     '[aria-label*="My Ad Center" i]',
@@ -405,6 +404,7 @@
     '[data-tooltip*="Info about this ad" i]',
     '[data-tooltip*="Dismiss this ad" i]',
     '[data-tooltip*="Delete this ad" i]',
+    '[data-tooltip*="Remove this ad" i]',
     '[data-tooltip*="My Ad Center" i]',
     'a[href*="googleadservices.com/pagead/aclk"]',
     'a[href*="adssettings.google.com"]',
@@ -434,15 +434,17 @@
     return false;
   }
 
+  function isRealGmailEmailRow(node) {
+    return hasVisibleGmailSelectCheckbox(node) || Boolean(node.querySelector(GMAIL_THREAD_ID_SELECTOR));
+  }
+
   function isSafeGmailAdRow(row) {
     if (!row || row.nodeType !== Node.ELEMENT_NODE) return false;
     if (row === document.body || row === document.documentElement) return false;
     if (row.matches(GMAIL_SHELL_SELECTOR) || row.querySelector(GMAIL_SHELL_SELECTOR)) return false;
-    // Never hide a layout <tr> that wraps other rows
-    if (row.querySelector('tr')) return false;
-    if (row.offsetHeight > 400) return false;
-    // Never hide a real email row that has a visible selection checkbox
-    if (hasVisibleGmailSelectCheckbox(row)) return false;
+    if (row.offsetHeight > 320) return false;
+    // Never hide a real email row (visible selection checkbox or real thread ID)
+    if (isRealGmailEmailRow(row)) return false;
     return true;
   }
 
@@ -450,28 +452,40 @@
     if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
     if (node === document.body || node === document.documentElement) return false;
     if (node.matches(GMAIL_SHELL_SELECTOR) || node.querySelector(GMAIL_SHELL_SELECTOR)) return false;
-    if (node.querySelector(GMAIL_THREAD_ID_SELECTOR)) return false;
-    if (hasVisibleGmailSelectCheckbox(node)) return false;
-    if (node.offsetHeight > 400) return false;
+    if (isRealGmailEmailRow(node)) return false;
+    if (node.offsetHeight > 320) return false;
     return true;
   }
 
   function findGmailAdTarget(el) {
-    const row = el.closest('tr, [role="row"]');
-    if (row) {
-      if (isSafeGmailAdRow(row)) {
-        return row;
+    // Walk up through all ancestor rows so if an ad row contains a nested <table><tr>
+    // around the "Sponsored" snippet, we hide the OUTERMOST full ad row (including star, sender, and icons).
+    let bestRow = null;
+    let curr = el;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      if (curr.matches('tr, [role="row"]')) {
+        if (isRealGmailEmailRow(curr)) {
+          // Inside a real email row — never hide any part of it
+          return null;
+        }
+        if (isSafeGmailAdRow(curr)) {
+          bestRow = curr;
+        } else {
+          break;
+        }
       }
-      // If this element sits inside a real email row, never hide an inner piece of it
-      if (hasVisibleGmailSelectCheckbox(row)) {
-        return null;
-      }
+      curr = curr.parentElement;
     }
 
-    let curr = el.parentElement;
+    if (bestRow) {
+      return bestRow;
+    }
+
+    // Fallback for non-table sponsored link cards (e.g. search results or Promotions carousels)
+    curr = el.parentElement;
     let best = null;
     let depth = 0;
-    const MAX_DEPTH = 10;
+    const MAX_DEPTH = 20;
 
     while (curr && curr !== document.body && curr !== document.documentElement && depth < MAX_DEPTH) {
       if (!isSafeGmailAdContainer(curr)) {
@@ -557,27 +571,37 @@
         }
       });
 
-      // 3. Catch Promotions/Social/Inbox ad rows that sit in a thread list table without a
-      // visible selection checkbox or real thread ID (e.g., even if the ad label is obfuscated/omitted)
+      // 3. Catch Promotions/Social/Inbox ad rows (whether in the main email table or a separate
+      // ad-only table like .aKB) that are styled as listing rows without a visible checkbox or thread ID
+      main.querySelectorAll('tr.zA, .aKB tr').forEach((row) => {
+        if (row.closest(GMAIL_IGNORED_ANCESTOR)) return;
+        if (row.offsetWidth === 0 || row.offsetHeight === 0) return;
+        if (!isSafeGmailAdRow(row)) return;
+
+        const target = findGmailAdTarget(row) || row;
+        if (isSafeGmailAdRow(target)) {
+          hideGmailAdTarget(target);
+        }
+      });
+
       main.querySelectorAll('table').forEach((table) => {
         if (table.closest(GMAIL_IGNORED_ANCESTOR)) return;
         if (table.offsetWidth === 0 || table.offsetHeight === 0) return;
-        // Only inspect tables that contain at least one real email row with a visible checkbox
         if (!hasVisibleGmailSelectCheckbox(table)) return;
 
         table.querySelectorAll('tr').forEach((row) => {
-          if (row.getAttribute('data-antimazon-hidden') === 'true') return;
+          if (row.closest(GMAIL_IGNORED_ANCESTOR)) return;
           if (!isSafeGmailAdRow(row)) return;
-          if (row.querySelector(GMAIL_THREAD_ID_SELECTOR)) return;
 
-          // Distinguish ad rows (styled like email rows `tr.zA` or having star/more-options icons)
-          // from plain section headers like "Top picks" or "Remaining promotions"
           const looksLikeListingRow =
             row.classList.contains('zA') ||
             Boolean(row.querySelector('[aria-label*="star" i], [aria-label*="More" i], [aria-label*="options" i], [data-tooltip]'));
 
           if (looksLikeListingRow) {
-            hideGmailAdTarget(row);
+            const target = findGmailAdTarget(row) || row;
+            if (isSafeGmailAdRow(target)) {
+              hideGmailAdTarget(target);
+            }
           }
         });
       });
