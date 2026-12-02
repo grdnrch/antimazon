@@ -373,12 +373,7 @@
     '.a3s'
   ].join(',');
 
-  const GMAIL_REAL_CONTENT_SELECTOR = [
-    '[data-legacy-thread-id]',
-    '[data-thread-id]',
-    '[data-message-id]',
-    '[data-legacy-message-id]',
-    '[role="checkbox"]',
+  const GMAIL_SHELL_SELECTOR = [
     '[role="main"]',
     '[role="navigation"]',
     '[role="banner"]',
@@ -388,8 +383,13 @@
     '[role="toolbar"]',
     '[role="dialog"]',
     '[role="search"]',
+    '[data-message-id]',
+    '[data-legacy-message-id]',
+    '.a3s',
     'form'
   ].join(',');
+
+  const GMAIL_THREAD_ID_SELECTOR = '[data-legacy-thread-id]:not([data-legacy-thread-id=""]), [data-thread-id^="#thread-"]';
 
   const GMAIL_AD_CONTROL_SELECTOR = [
     '[aria-label*="Why this ad" i]',
@@ -411,19 +411,61 @@
     'a[href*="myadcenter.google.com"]'
   ].join(',');
 
+  // Real Gmail email rows have a visible row-selection checkbox on the left;
+  // ad rows either omit it or keep a hidden placeholder (while still having a star/save icon).
+  function hasVisibleGmailSelectCheckbox(node) {
+    const checkboxes = node.querySelectorAll('[role="checkbox"]');
+    for (const cb of checkboxes) {
+      const aria = (cb.getAttribute('aria-label') || '').toLowerCase();
+      if (aria.includes('star') || aria.includes('save') || aria.includes('ad')) {
+        continue;
+      }
+      const style = window.getComputedStyle(cb);
+      if (
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        style.opacity !== '0' &&
+        cb.offsetWidth > 0 &&
+        cb.offsetHeight > 0
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isSafeGmailAdRow(row) {
+    if (!row || row.nodeType !== Node.ELEMENT_NODE) return false;
+    if (row === document.body || row === document.documentElement) return false;
+    if (row.matches(GMAIL_SHELL_SELECTOR) || row.querySelector(GMAIL_SHELL_SELECTOR)) return false;
+    // Never hide a layout <tr> that wraps other rows
+    if (row.querySelector('tr')) return false;
+    if (row.offsetHeight > 400) return false;
+    // Never hide a real email row that has a visible selection checkbox
+    if (hasVisibleGmailSelectCheckbox(row)) return false;
+    return true;
+  }
+
   function isSafeGmailAdContainer(node) {
     if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
     if (node === document.body || node === document.documentElement) return false;
-    if (node.matches(GMAIL_REAL_CONTENT_SELECTOR)) return false;
-    if (node.querySelector(GMAIL_REAL_CONTENT_SELECTOR)) return false;
+    if (node.matches(GMAIL_SHELL_SELECTOR) || node.querySelector(GMAIL_SHELL_SELECTOR)) return false;
+    if (node.querySelector(GMAIL_THREAD_ID_SELECTOR)) return false;
+    if (hasVisibleGmailSelectCheckbox(node)) return false;
     if (node.offsetHeight > 400) return false;
     return true;
   }
 
   function findGmailAdTarget(el) {
     const row = el.closest('tr, [role="row"]');
-    if (row && isSafeGmailAdContainer(row)) {
-      return row;
+    if (row) {
+      if (isSafeGmailAdRow(row)) {
+        return row;
+      }
+      // If this element sits inside a real email row, never hide an inner piece of it
+      if (hasVisibleGmailSelectCheckbox(row)) {
+        return null;
+      }
     }
 
     let curr = el.parentElement;
@@ -488,6 +530,16 @@
         }
       }
 
+      if (!isAd) {
+        const beforeContent = window.getComputedStyle(el, '::before').content;
+        if (beforeContent && beforeContent !== 'none' && beforeContent !== 'normal') {
+          const cleaned = beforeContent.replace(/^["']|["']$/g, '').trim();
+          if (cleaned === 'Ad' || cleaned === 'Sponsored') {
+            isAd = true;
+          }
+        }
+      }
+
       if (!isAd) return;
 
       const target = findGmailAdTarget(el);
@@ -498,6 +550,30 @@
       if (isRow || hasInteractiveLink) {
         hideGmailAdTarget(target);
       }
+    });
+
+    // 3. Catch Promotions/Social/Inbox ad rows that sit in a thread list table without a
+    // visible selection checkbox or real thread ID (e.g., even if the ad label is obfuscated/omitted)
+    main.querySelectorAll('table').forEach((table) => {
+      if (table.closest(GMAIL_IGNORED_ANCESTOR)) return;
+      // Only inspect tables that contain at least one real email row with a visible checkbox
+      if (!hasVisibleGmailSelectCheckbox(table)) return;
+
+      table.querySelectorAll('tr').forEach((row) => {
+        if (row.getAttribute('data-antimazon-hidden') === 'true') return;
+        if (!isSafeGmailAdRow(row)) return;
+        if (row.querySelector(GMAIL_THREAD_ID_SELECTOR)) return;
+
+        // Distinguish ad rows (styled like email rows `tr.zA` or having star/more-options icons)
+        // from plain section headers like "Top picks" or "Remaining promotions"
+        const looksLikeListingRow =
+          row.classList.contains('zA') ||
+          Boolean(row.querySelector('[aria-label*="star" i], [aria-label*="More" i], [aria-label*="options" i], [data-tooltip]'));
+
+        if (looksLikeListingRow) {
+          hideGmailAdTarget(row);
+        }
+      });
     });
   }
 
