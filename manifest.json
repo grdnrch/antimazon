@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Antimazon",
-  "version": "1.3.3",
-  "description": "Removes sponsored and excluded search results on Amazon (defaulting sort to Avg. Customer Review) and hides ads on Facebook Marketplace, Reddit, and Gmail.",
+  "version": "1.4.0",
+  "description": "Removes sponsored and excluded search results on Amazon (defaulting sort to Avg. Customer Review) and hides ads on Facebook Marketplace, Reddit, Gmail, and Outlook/Hotmail.",
   "content_scripts": [
     {
       "matches": [
@@ -13,7 +13,11 @@
         "*://*.amazon.com.au/*",
         "*://*.facebook.com/*",
         "*://*.reddit.com/*",
-        "*://mail.google.com/*"
+        "*://mail.google.com/*",
+        "*://outlook.live.com/*",
+        "*://outlook.office.com/*",
+        "*://outlook.office365.com/*",
+        "*://outlook.cloud.microsoft/*"
       ],
       "js": ["content.js"],
       "css": ["styles.css"],

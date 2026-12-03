@@ -4,6 +4,11 @@
   const isFacebook = hostname.includes('facebook.com');
   const isReddit = hostname.includes('reddit.com');
   const isGmail = hostname === 'mail.google.com';
+  const isOutlook =
+    hostname === 'outlook.live.com' ||
+    hostname === 'outlook.office.com' ||
+    hostname === 'outlook.office365.com' ||
+    hostname === 'outlook.cloud.microsoft';
 
   const REVIEW_SORT_VALUE = 'review-rank';
 
@@ -609,6 +614,132 @@
   }
 
   // ============================================================================
+  // OUTLOOK / HOTMAIL LOGIC
+  // ============================================================================
+
+  const OUTLOOK_IGNORED_ANCESTOR = [
+    '[data-antimazon-hidden="true"]',
+    '[role="navigation"]',
+    '[role="banner"]',
+    '[role="dialog"]',
+    '[role="menu"]',
+    '[role="menubar"]',
+    '[role="search"]',
+    '[role="toolbar"]',
+    '[role="document"]',
+    '[aria-label="Message body" i]',
+    '[data-app-section="ReadingPane"]',
+    '[data-app-section="NavigationPane"]',
+    '[data-convid]:not([data-convid=""])'
+  ].join(',');
+
+  const OUTLOOK_SHELL_SELECTOR = [
+    '[role="main"]',
+    '[role="navigation"]',
+    '[role="banner"]',
+    '[role="listbox"]',
+    '[role="tablist"]',
+    '[role="tab"]',
+    '[role="toolbar"]',
+    '[role="menubar"]',
+    '[role="dialog"]',
+    '[role="search"]',
+    '[role="document"]',
+    '[aria-label="Message body" i]',
+    '[aria-label="Reading Pane" i]',
+    '[data-app-section="ReadingPane"]',
+    '[data-app-section="MessageList"]',
+    '[data-app-section="NavigationPane"]',
+    '[data-convid]:not([data-convid=""])',
+    'form'
+  ].join(',');
+
+  const OUTLOOK_AD_MARKER_SELECTOR = [
+    '[aria-label="Ad"]',
+    '[aria-label="Sponsored"]',
+    '[aria-label*="Advertisement" i]',
+    '[aria-label*="Why this ad" i]',
+    '[aria-label*="About this ad" i]',
+    '[aria-label*="Feedback on this ad" i]',
+    '[aria-label*="Ad choices" i]',
+    '[title="Ad"]',
+    '[title*="Advertisement" i]',
+    '[data-app-section*="Ad" i]',
+    'a[href*="ad-free" i]',
+    'a[href*="microsoft365" i][href*="outlook" i]',
+    'iframe[src*="adnxs.com"]',
+    'iframe[src*="doubleclick.net"]',
+    'iframe[src*="googlesyndication.com"]',
+    'iframe[src*="ads.microsoft.com"]',
+    'iframe[title*="Advertisement" i]'
+  ].join(',');
+
+  function isSafeOutlookAdContainer(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node === document.body || node === document.documentElement) return false;
+    if (node.matches(OUTLOOK_SHELL_SELECTOR) || node.querySelector(OUTLOOK_SHELL_SELECTOR)) return false;
+
+    const w = node.offsetWidth;
+    const h = node.offsetHeight;
+    // Allow either a horizontal inbox ad row (short) OR a vertical right-rail ad column (narrow)
+    const isRowSized = h > 0 && h <= 240;
+    const isSidebarSized = w > 0 && w <= 380;
+    return isRowSized || isSidebarSized;
+  }
+
+  function findOutlookAdTarget(el) {
+    let curr = el;
+    let best = null;
+    let depth = 0;
+    const MAX_DEPTH = 20;
+
+    while (curr && curr !== document.body && curr !== document.documentElement && depth < MAX_DEPTH) {
+      if (curr !== el && !isSafeOutlookAdContainer(curr)) {
+        break;
+      }
+      if (isSafeOutlookAdContainer(curr)) {
+        best = curr;
+      }
+      curr = curr.parentElement;
+      depth++;
+    }
+
+    return best;
+  }
+
+  function hideOutlookAds() {
+    // 1. Hide explicit Outlook ad containers, ad iframes, and ad-labeled elements
+    document.querySelectorAll(OUTLOOK_AD_MARKER_SELECTOR).forEach((el) => {
+      if (el.closest(OUTLOOK_IGNORED_ANCESTOR)) return;
+      const target = findOutlookAdTarget(el);
+      if (target) {
+        target.setAttribute('data-antimazon-hidden', 'true');
+      }
+    });
+
+    // 2. Hide inbox "Ad" / "Sponsored" rows and right-rail ad-blocker nag panels
+    document.querySelectorAll('span, div, i, a').forEach((el) => {
+      if (el.closest(OUTLOOK_IGNORED_ANCESTOR)) return;
+      if (el.children.length > 0) return;
+
+      const text = (el.textContent || '').trim();
+      if (!text || text.length > 120) return;
+
+      const isAdBadge = text === 'Ad' || text === 'Sponsored';
+      const isAdBlockerNag =
+        /using an ad blocker/i.test(text) ||
+        /^Ad-Free Outlook$/i.test(text);
+
+      if (!isAdBadge && !isAdBlockerNag) return;
+
+      const target = findOutlookAdTarget(el);
+      if (target) {
+        target.setAttribute('data-antimazon-hidden', 'true');
+      }
+    });
+  }
+
+  // ============================================================================
   // INITIALIZATION & OBSERVER
   // ============================================================================
 
@@ -624,6 +755,8 @@
       hideRedditAds();
     } else if (isGmail) {
       hideGmailAds();
+    } else if (isOutlook) {
+      hideOutlookAds();
     }
   }
 
@@ -633,11 +766,11 @@
     requestAnimationFrame(runCleanup);
   }
 
-  let gmailFollowupTimers = [];
-  function scheduleGmailNavCleanup() {
+  let spaFollowupTimers = [];
+  function scheduleSpaNavCleanup() {
     scheduleCleanup();
-    gmailFollowupTimers.forEach((id) => clearTimeout(id));
-    gmailFollowupTimers = [
+    spaFollowupTimers.forEach((id) => clearTimeout(id));
+    spaFollowupTimers = [
       setTimeout(scheduleCleanup, 150),
       setTimeout(scheduleCleanup, 500),
       setTimeout(scheduleCleanup, 1000)
@@ -648,17 +781,17 @@
     runCleanup();
 
     const observer = new MutationObserver(scheduleCleanup);
-    if (isGmail) {
-      // Gmail toggles visibility of cached views via style/aria attributes on navigation
+    if (isGmail || isOutlook) {
+      // Gmail and Outlook toggle visibility of cached views via style/aria attributes on navigation
       observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['style', 'aria-hidden', 'aria-selected']
       });
-      window.addEventListener('hashchange', scheduleGmailNavCleanup);
-      window.addEventListener('popstate', scheduleGmailNavCleanup);
-      document.addEventListener('click', scheduleGmailNavCleanup, true);
+      window.addEventListener('hashchange', scheduleSpaNavCleanup);
+      window.addEventListener('popstate', scheduleSpaNavCleanup);
+      document.addEventListener('click', scheduleSpaNavCleanup, true);
     } else {
       observer.observe(document.documentElement, {
         childList: true,
