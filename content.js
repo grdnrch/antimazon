@@ -638,6 +638,9 @@
     '[role="navigation"]',
     '[role="banner"]',
     '[role="listbox"]',
+    '[role="grid"]',
+    '[role="treegrid"]',
+    '[role="region"]',
     '[role="tablist"]',
     '[role="tab"]',
     '[role="toolbar"]',
@@ -647,8 +650,11 @@
     '[role="document"]',
     '[aria-label="Message body" i]',
     '[aria-label="Reading Pane" i]',
+    '[aria-label*="Message list" i]',
+    '[aria-label*="Mail list" i]',
     '[data-app-section="ReadingPane"]',
     '[data-app-section="MessageList"]',
+    '[data-app-section="MailList"]',
     '[data-app-section="NavigationPane"]',
     '[data-convid]:not([data-convid=""])',
     'form'
@@ -666,7 +672,6 @@
     '[title*="Advertisement" i]',
     '[data-app-section*="Ad" i]',
     'a[href*="ad-free" i]',
-    'a[href*="microsoft365" i][href*="outlook" i]',
     'iframe[src*="adnxs.com"]',
     'iframe[src*="doubleclick.net"]',
     'iframe[src*="googlesyndication.com"]',
@@ -674,30 +679,54 @@
     'iframe[title*="Advertisement" i]'
   ].join(',');
 
-  function isSafeOutlookAdContainer(node) {
+  function isScrollableContainer(node) {
+    const style = window.getComputedStyle(node);
+    return style.overflowY === 'auto' || style.overflowY === 'scroll';
+  }
+
+  function isInOutlookRightRail(node) {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.width <= 380 && rect.left > window.innerWidth * 0.65;
+  }
+
+  function isSafeOutlookAdContainer(node, allowRightRail) {
     if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
     if (node === document.body || node === document.documentElement) return false;
     if (node.matches(OUTLOOK_SHELL_SELECTOR) || node.querySelector(OUTLOOK_SHELL_SELECTOR)) return false;
 
     const w = node.offsetWidth;
     const h = node.offsetHeight;
-    // Allow either a horizontal inbox ad row (short) OR a vertical right-rail ad column (narrow)
-    const isRowSized = h > 0 && h <= 240;
-    const isSidebarSized = w > 0 && w <= 380;
-    return isRowSized || isSidebarSized;
+    if (w === 0 || h === 0) return false;
+
+    // Never hide a tall right-rail container unless it is actually positioned on the far-right rail
+    if (allowRightRail && isInOutlookRightRail(node)) {
+      return true;
+    }
+
+    // For inbox ad rows, never hide a scrollable container or anything taller than a single ad row
+    if (isScrollableContainer(node)) return false;
+    return h <= 180;
   }
 
   function findOutlookAdTarget(el) {
+    const allowRightRail = isInOutlookRightRail(el);
+
+    // If inside an explicit list item wrapper ([role="option"] / [role="row"]), stop there
+    const item = el.closest('[role="option"], [role="row"]');
+    if (item && !allowRightRail) {
+      return isSafeOutlookAdContainer(item, false) ? item : null;
+    }
+
     let curr = el;
     let best = null;
     let depth = 0;
     const MAX_DEPTH = 20;
 
     while (curr && curr !== document.body && curr !== document.documentElement && depth < MAX_DEPTH) {
-      if (curr !== el && !isSafeOutlookAdContainer(curr)) {
+      if (curr !== el && !isSafeOutlookAdContainer(curr, allowRightRail)) {
         break;
       }
-      if (isSafeOutlookAdContainer(curr)) {
+      if (isSafeOutlookAdContainer(curr, allowRightRail)) {
         best = curr;
       }
       curr = curr.parentElement;
